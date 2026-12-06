@@ -34,7 +34,9 @@
 
 ## Установка
 
-1. Соберите `.deb` (см. ниже) или возьмите готовый из GitHub Releases.
+1. Скачайте готовый `.deb` из релиза:
+   <https://github.com/vaibcode-dev/DockScroll/releases/latest>
+   (или соберите сами, см. ниже).
 2. Установите пакет через Sileo / Zebra / `dpkg -i`.
 3. После установки `postinst` зарегистрирует приложение и перезапустит
    SpringBoard.
@@ -152,6 +154,21 @@ dockscroll/
   `/var/mobile/Library/Preferences/com.angelss.dockscroll.plist`, и что
   приложение запущено не в песочнице (для этого в `entitlements.plist`
   включены `platform-application` и `no-container`).
+
+## Проверка на устройстве
+
+1. Док листается влево/вправо, четыре системных приложения на месте.
+2. Иконки из выбранных приложений запускают эти приложения.
+3. Изменения в приложении **DockScroll** применяются сразу, без respring.
+4. В режиме редактирования (тряска) виден штатный док.
+
+Если что-то не работает, снимите лог SpringBoard:
+
+```sh
+log stream --predicate 'process == "SpringBoard"' --level debug
+```
+
+и пришлите строки с `DockScroll`.
 
 ## Удаление
 
