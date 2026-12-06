@@ -1,0 +1,17 @@
+Package: com.angelss.dockscroll
+Name: DockScroll
+Version: 1.0.0
+Architecture: iphoneos-arm64
+Description: Прокручиваемый док для iPhone 7 / iOS 15 (rootless)
+ В доке остаются четыре системных приложения, а при прокрутке
+ появляются приложения, выбранные в отдельном приложении DockScroll.
+ Настройки открываются с домашнего экрана, как в FluidX.
+ .
+ Твик написан нейросетью (ИИ) в учебных целях. Автор не несёт
+ ответственности за ваш iPhone и последствия установки. Всё на ваш
+ страх и риск.
+Maintainer: angelss
+Author: angelss
+Section: Tweaks
+Depends: firmware (>= 15.0), mobilesubstrate | ellekit
+Priority: optional

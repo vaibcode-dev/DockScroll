@@ -1,0 +1,9 @@
+.theos/
+packages/
+dist/
+build.log
+package.log
+*.log
+*.deb
+.DS_Store
+Thumbs.db

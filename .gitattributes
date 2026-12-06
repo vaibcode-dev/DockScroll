@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.x text
+*.m text
+*.h text
+*.plist text
+*.md text
+*.yml text

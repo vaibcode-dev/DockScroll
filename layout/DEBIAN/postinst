@@ -1,0 +1,45 @@
+#!/bin/sh
+# DockScroll — postinst
+#
+# Регистрируем приложение в SpringBoard и перезапускаем SpringBoard,
+# чтобы твик подхватился сразу после установки.
+
+LOG=/var/mobile/DockScroll-install.txt
+APP=/var/jb/Applications/DockScroll.app
+
+{
+	echo "DockScroll postinst: $(date)"
+
+	echo
+	echo "=== Приложение ==="
+	ls -ld "$APP" 2>&1
+	ls -l "$APP" 2>&1 | head -n 20
+
+	echo
+	echo "=== uicache ==="
+	if [ -x /var/jb/usr/bin/uicache ]; then
+		/var/jb/usr/bin/uicache -p "$APP" 2>&1
+		echo "uicache exit=$?"
+	elif [ -x /usr/bin/uicache ]; then
+		/usr/bin/uicache -p "$APP" 2>&1
+		echo "uicache exit=$?"
+	else
+		echo "uicache не найден"
+	fi
+
+	echo
+	echo "=== Твик ==="
+	ls -l /var/jb/Library/MobileSubstrate/DynamicLibraries/DockScroll.* 2>&1
+} > "$LOG" 2>&1
+
+chmod 644 "$LOG" 2>/dev/null
+
+# Перезапускаем SpringBoard, иначе новый dylib не загрузится.
+for KILLALL in /var/jb/usr/bin/killall /usr/bin/killall killall; do
+	if [ -x "$KILLALL" ] || command -v "$KILLALL" >/dev/null 2>&1; then
+		"$KILLALL" -9 SpringBoard >/dev/null 2>&1
+		break
+	fi
+done
+
+exit 0
