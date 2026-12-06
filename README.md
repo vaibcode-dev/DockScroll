@@ -1,5 +1,7 @@
 # DockScroll
 
+[![Build tweak](https://github.com/vaibcode-dev/DockScroll/actions/workflows/build.yml/badge.svg)](https://github.com/vaibcode-dev/DockScroll/actions/workflows/build.yml)
+
 Прокручиваемый док для **iPhone 7 / iOS 15.x** с **rootless** джейлбрейком.
 
 Четыре системных приложения из дока остаются на месте. Свайп влево/вправо

@@ -88,8 +88,25 @@ static SBIconModel *DSIconModel(void) {
 	id controller = DSIconController();
 	SEL selector = @selector(model);
 	if (controller && [controller respondsToSelector:selector]) {
-		return ((id (*)(id, SEL))objc_msgSend)(controller, selector);
+		id model = ((id (*)(id, SEL))objc_msgSend)(controller, selector);
+		if (model) {
+			return model;
+		}
 	}
+
+	// На iOS 15 модель часто живёт внутри SBHIconManager.
+	SEL managerSelector = @selector(iconManager);
+	if (controller && [controller respondsToSelector:managerSelector]) {
+		id manager = ((id (*)(id, SEL))objc_msgSend)(controller, managerSelector);
+		SEL modelSelector = @selector(iconModel);
+		if (manager && [manager respondsToSelector:modelSelector]) {
+			id model = ((id (*)(id, SEL))objc_msgSend)(manager, modelSelector);
+			if (model) {
+				return model;
+			}
+		}
+	}
+
 	return nil;
 }
 
@@ -211,6 +228,8 @@ static void DSLaunchBundleID(NSString *bundleIdentifier) {	if (bundleIdentifier.
 	}
 }
 
+static UIView *DSFindSubviewOfClass(UIView *root, Class targetClass);
+
 static UIView *DSNativeDockList(SBDockView *dockView) {
 	if (!dockView) {
 		return nil;
@@ -231,6 +250,15 @@ static UIView *DSNativeDockList(SBDockView *dockView) {
 			return list;
 		}
 	}
+
+	// Последний запасной вариант — найти список по классу в поддереве.
+	Class listClass = NSClassFromString(@"SBDockIconListView");
+	if (listClass) {
+		UIView *found = DSFindSubviewOfClass(dockView, listClass);
+		if (found) {
+			return found;
+		}
+	}
 	return nil;
 }
 
@@ -245,6 +273,17 @@ static NSArray *DSDockIcons(SBDockView *dockView) {
 	}
 
 	id controller = DSIconController();
+	SEL controllerDockSelector = @selector(dockListView);
+	if (controller && [controller respondsToSelector:controllerDockSelector]) {
+		id dockList = ((id (*)(id, SEL))objc_msgSend)(controller, controllerDockSelector);
+		if (dockList && [dockList respondsToSelector:iconsSelector]) {
+			id icons = ((id (*)(id, SEL))objc_msgSend)(dockList, iconsSelector);
+			if ([icons isKindOfClass:[NSArray class]]) {
+				return icons;
+			}
+		}
+	}
+
 	SEL managerSelector = @selector(iconManager);
 	if (controller && [controller respondsToSelector:managerSelector]) {
 		id manager = ((id (*)(id, SEL))objc_msgSend)(controller, managerSelector);
