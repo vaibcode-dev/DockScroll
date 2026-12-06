@@ -110,12 +110,40 @@ static SBIconModel *DSIconModel(void) {
 	return nil;
 }
 
+static NSHashTable *DSDockViews(void);
+static UIView *DSNativeDockList(SBDockView *dockView);
+
+static BOOL DSObjectIsEditing(id object) {
+	SEL selector = @selector(isEditing);
+	if (!object || ![object respondsToSelector:selector]) {
+		return NO;
+	}
+	return ((BOOL (*)(id, SEL))objc_msgSend)(object, selector);
+}
+
 static BOOL DSIsEditing(void) {
 	id controller = DSIconController();
-	SEL selector = @selector(isEditing);
-	if (controller && [controller respondsToSelector:selector]) {
-		return ((BOOL (*)(id, SEL))objc_msgSend)(controller, selector);
+	if (DSObjectIsEditing(controller)) {
+		return YES;
 	}
+
+	// На iOS 15 состояние редактирования хранит SBHIconManager.
+	SEL managerSelector = @selector(iconManager);
+	if (controller && [controller respondsToSelector:managerSelector]) {
+		id manager = ((id (*)(id, SEL))objc_msgSend)(controller, managerSelector);
+		if (DSObjectIsEditing(manager)) {
+			return YES;
+		}
+	}
+
+	// Запасной вариант — спросить сам список иконок дока.
+	for (SBDockView *dockView in [DSDockViews() allObjects]) {
+		UIView *list = DSNativeDockList(dockView);
+		if (DSObjectIsEditing(list)) {
+			return YES;
+		}
+	}
+
 	return NO;
 }
 
