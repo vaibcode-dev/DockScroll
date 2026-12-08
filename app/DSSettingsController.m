@@ -73,6 +73,7 @@ typedef NS_ENUM(NSInteger, DSRowKind) {
 	DSRowKindSlider,
 	DSRowKindValue,
 	DSRowKindButton,
+	DSRowKindNumber,
 };
 
 @interface DSRow : NSObject
@@ -117,6 +118,33 @@ typedef NS_ENUM(NSInteger, DSRowKind) {
 
 @implementation DSPrefSlider
 @end
+
+#pragma mark - Числовое поле
+
+@interface DSNumberField : UITextField
+@property (nonatomic, copy) NSString *prefKey;
+@property (nonatomic, assign) NSInteger minimumValue;
+@property (nonatomic, assign) NSInteger maximumValue;
+@end
+
+@implementation DSNumberField
+@end
+
+static UIToolbar *DSKeyboardToolbar(id target) {
+	UIToolbar *toolbar =
+	    [[UIToolbar alloc] initWithFrame:CGRectMake(0.0, 0.0, 320.0, 44.0)];
+	UIBarButtonItem *flex = [[UIBarButtonItem alloc]
+	    initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace
+	                         target:nil
+	                         action:nil];
+	UIBarButtonItem *done = [[UIBarButtonItem alloc] initWithTitle:@"Готово"
+	                                                        style:UIBarButtonItemStyleDone
+	                                                       target:target
+	                                                       action:@selector(dismissKeyboard:)];
+	toolbar.items = @[ flex, done ];
+	[toolbar sizeToFit];
+	return toolbar;
+}
 
 @interface DSSliderCell : UITableViewCell
 @property (nonatomic, strong) UILabel *titleLabel;
@@ -217,11 +245,11 @@ typedef NS_ENUM(NSInteger, DSRowKind) {
 		                            title:@"Подписи под иконками"
 		                              key:DSPrefKeyShowLabels];
 
-		DSRow *perScreen = [DSRow rowWithKind:DSRowKindSlider
+		DSRow *perScreen = [DSRow rowWithKind:DSRowKindNumber
 		                              title:@"Иконок на экране"
 		                                key:DSPrefKeyIconsPerScreen];
-		perScreen.minimum = 2.0;
-		perScreen.maximum = 6.0;
+		perScreen.minimum = 1.0;
+		perScreen.maximum = 5000.0;
 		perScreen.integerValue = YES;
 
 		DSRow *size = [DSRow rowWithKind:DSRowKindSlider
@@ -298,7 +326,7 @@ typedef NS_ENUM(NSInteger, DSRowKind) {
 			return @"Выбранные приложения появляются после четырёх системных. "
 			        "Порядок — в порядке выбора.";
 		case 2:
-			return @"Изменения применяются сразу, перезапуск не нужен.";
+			return @"«Иконок на экране» — любое число от 1 до 5000. Введите число и нажмите «Готово». Изменения применяются сразу, перезапуск не нужен.";
 		default:
 			return nil;
 	}
@@ -371,6 +399,41 @@ typedef NS_ENUM(NSInteger, DSRowKind) {
 		return cell;
 	}
 
+	if (row.kind == DSRowKindNumber) {
+		static NSString *identifier = @"DSNumberCell";
+		UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
+		if (!cell) {
+			cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
+			                               reuseIdentifier:identifier];
+			cell.selectionStyle = UITableViewCellSelectionStyleNone;
+
+			DSNumberField *field =
+			    [[DSNumberField alloc] initWithFrame:CGRectMake(0.0, 0.0, 96.0, 36.0)];
+			field.textAlignment = NSTextAlignmentRight;
+			field.keyboardType = UIKeyboardTypeNumberPad;
+			field.font = [UIFont monospacedDigitSystemFontOfSize:17.0
+			                                            weight:UIFontWeightRegular];
+			field.textColor = [UIColor secondaryLabelColor];
+			field.inputAccessoryView = DSKeyboardToolbar(self);
+			[field addTarget:self
+			             action:@selector(numberFinished:)
+			   forControlEvents:UIControlEventEditingDidEnd];
+			cell.accessoryView = field;
+		}
+
+		DSNumberField *field = (DSNumberField *)cell.accessoryView;
+		field.prefKey = row.key;
+		field.minimumValue = (NSInteger)row.minimum;
+		field.maximumValue = (NSInteger)row.maximum;
+
+		NSInteger value = DSPrefInteger(self.prefs, row.key,
+		                                (NSInteger)DSDefaultDouble(row.key));
+		value = MAX(field.minimumValue, MIN(field.maximumValue, value));
+		field.text = [NSString stringWithFormat:@"%ld", (long)value];
+		cell.textLabel.text = row.title;
+		return cell;
+	}
+
 	if (row.kind == DSRowKindValue) {
 		static NSString *identifier = @"DSValueCell";
 		UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
@@ -406,6 +469,28 @@ typedef NS_ENUM(NSInteger, DSRowKind) {
 		return;
 	}
 	self.prefs[toggle.prefKey] = @(toggle.on);
+	DSSavePrefs(self.prefs);
+}
+
+- (void)dismissKeyboard:(id)sender {
+	[self.view endEditing:YES];
+}
+
+- (void)numberFinished:(DSNumberField *)field {
+	if (field.prefKey.length == 0) {
+		return;
+	}
+
+	NSInteger value;
+	if (field.text.length == 0) {
+		value = DSPrefInteger(self.prefs, field.prefKey, 4);
+	} else {
+		value = [field.text integerValue];
+	}
+	value = MAX(field.minimumValue, MIN(field.maximumValue, value));
+
+	field.text = [NSString stringWithFormat:@"%ld", (long)value];
+	self.prefs[field.prefKey] = @(value);
 	DSSavePrefs(self.prefs);
 }
 

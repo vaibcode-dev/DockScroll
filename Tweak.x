@@ -159,11 +159,26 @@ static SBIcon *DSApplicationIcon(NSString *bundleIdentifier) {
 	return nil;
 }
 
-static BOOL DSApplicationExists(NSString *bundleIdentifier) {
-	if (bundleIdentifier.length == 0) {
-		return NO;
-	}
-	return DSApplicationIcon(bundleIdentifier) != nil;
+// Кэши: иконки и названия не меняются, а стоят дорого. Без кэша каждый
+// пересбор дока (а он случается при каждом layout) грузит иконки заново —
+// отсюда лаги при запуске приложений из дока.
+static NSMutableDictionary<NSString *, NSString *> *DSNameCache(void) {
+	static NSMutableDictionary *cache;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		cache = [NSMutableDictionary dictionary];
+	});
+	return cache;
+}
+
+static NSCache<NSString *, UIImage *> *DSIconImageCache(void) {
+	static NSCache *cache;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		cache = [[NSCache alloc] init];
+		cache.countLimit = 256;
+	});
+	return cache;
 }
 
 static NSString *DSDisplayNameForBundleID(NSString *bundleIdentifier) {
@@ -171,9 +186,15 @@ static NSString *DSDisplayNameForBundleID(NSString *bundleIdentifier) {
 		return nil;
 	}
 
+	NSString *cached = DSNameCache()[bundleIdentifier];
+	if (cached.length > 0) {
+		return cached;
+	}
+
 	SBIcon *icon = DSApplicationIcon(bundleIdentifier);
 	NSString *name = DSStringFromMessage(icon, @selector(displayName));
 	if (name.length > 0) {
+		DSNameCache()[bundleIdentifier] = name;
 		return name;
 	}
 
@@ -188,18 +209,25 @@ static NSString *DSDisplayNameForBundleID(NSString *bundleIdentifier) {
 				id proxy = ((id (*)(id, SEL, id))objc_msgSend)(workspace, proxySelector, bundleIdentifier);
 				NSString *localized = DSStringFromMessage(proxy, @selector(localizedName));
 				if (localized.length > 0) {
+					DSNameCache()[bundleIdentifier] = localized;
 					return localized;
 				}
 			}
 		}
 	}
 
+	DSNameCache()[bundleIdentifier] = bundleIdentifier;
 	return bundleIdentifier;
 }
 
 static UIImage *DSApplicationImage(NSString *bundleIdentifier) {
 	if (bundleIdentifier.length == 0) {
 		return nil;
+	}
+
+	UIImage *cached = [DSIconImageCache() objectForKey:bundleIdentifier];
+	if (cached) {
+		return cached;
 	}
 
 	UIImage *image = nil;
@@ -222,13 +250,18 @@ static UIImage *DSApplicationImage(NSString *bundleIdentifier) {
 		image = [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
 	}
 
+	if (image) {
+		[DSIconImageCache() setObject:image forKey:bundleIdentifier];
+	}
 	return image;
 }
 
-static void DSLaunchBundleID(NSString *bundleIdentifier) {	if (bundleIdentifier.length == 0) {
+static void DSLaunchBundleID(NSString *bundleIdentifier) {
+	if (bundleIdentifier.length == 0) {
 		return;
 	}
 
+	BOOL opened = NO;
 	Class workspaceClass = NSClassFromString(@"LSApplicationWorkspace");
 	if (workspaceClass) {
 		SEL defaultSelector = @selector(defaultWorkspace);
@@ -241,11 +274,18 @@ static void DSLaunchBundleID(NSString *bundleIdentifier) {	if (bundleIdentifier.
 			};
 			for (NSUInteger i = 0; i < sizeof(selectors) / sizeof(selectors[0]); i++) {
 				if ([workspace respondsToSelector:selectors[i]]) {
-					((BOOL (*)(id, SEL, id))objc_msgSend)(workspace, selectors[i], bundleIdentifier);
-					return;
+					opened = ((BOOL (*)(id, SEL, id))objc_msgSend)(workspace, selectors[i],
+					                                             bundleIdentifier);
+					if (opened) {
+						return;
+					}
 				}
 			}
 		}
+	}
+
+	if (opened) {
+		return;
 	}
 
 	// Крайний случай: запуск через иконку SpringBoard.
@@ -257,6 +297,7 @@ static void DSLaunchBundleID(NSString *bundleIdentifier) {	if (bundleIdentifier.
 }
 
 static UIView *DSFindSubviewOfClass(UIView *root, Class targetClass);
+static void DSScheduleDockRefresh(NSTimeInterval delay);
 
 static UIView *DSNativeDockList(SBDockView *dockView) {
 	if (!dockView) {
@@ -290,13 +331,22 @@ static UIView *DSNativeDockList(SBDockView *dockView) {
 	return nil;
 }
 
-static NSArray *DSDockIcons(SBDockView *dockView) {
-	UIView *list = DSNativeDockList(dockView);
+static NSArray *DSDockIcons(SBDockView *dockView, BOOL *enumeratedOK) {
+	if (enumeratedOK) {
+		*enumeratedOK = NO;
+	}
+
 	SEL iconsSelector = @selector(icons);
+	UIView *list = DSNativeDockList(dockView);
 	if (list && [list respondsToSelector:iconsSelector]) {
 		id icons = ((id (*)(id, SEL))objc_msgSend)(list, iconsSelector);
-		if ([icons isKindOfClass:[NSArray class]] && [icons count] > 0) {
-			return icons;
+		if ([icons isKindOfClass:[NSArray class]]) {
+			if (enumeratedOK) {
+				*enumeratedOK = YES;
+			}
+			if ([icons count] > 0) {
+				return icons;
+			}
 		}
 	}
 
@@ -307,7 +357,12 @@ static NSArray *DSDockIcons(SBDockView *dockView) {
 		if (dockList && [dockList respondsToSelector:iconsSelector]) {
 			id icons = ((id (*)(id, SEL))objc_msgSend)(dockList, iconsSelector);
 			if ([icons isKindOfClass:[NSArray class]]) {
-				return icons;
+				if (enumeratedOK) {
+					*enumeratedOK = YES;
+				}
+				if ([icons count] > 0) {
+					return icons;
+				}
 			}
 		}
 	}
@@ -321,7 +376,12 @@ static NSArray *DSDockIcons(SBDockView *dockView) {
 			if (dockList && [dockList respondsToSelector:iconsSelector]) {
 				id icons = ((id (*)(id, SEL))objc_msgSend)(dockList, iconsSelector);
 				if ([icons isKindOfClass:[NSArray class]]) {
-					return icons;
+					if (enumeratedOK) {
+						*enumeratedOK = YES;
+					}
+					if ([icons count] > 0) {
+						return icons;
+					}
 				}
 			}
 		}
@@ -331,8 +391,19 @@ static NSArray *DSDockIcons(SBDockView *dockView) {
 }
 
 static NSArray<NSString *> *DSSystemDockBundleIDs(SBDockView *dockView) {
+	// Во время переходов (запуск/выход из приложения, respring) список
+	// иконок на миг может оказаться пустым. Запоминаем последний удачный
+	// набор и не пересобираем док из-за пустого ответа.
+	static NSArray<NSString *> *lastKnownIDs;
+
+	BOOL enumeratedOK = NO;
+	NSArray *icons = DSDockIcons(dockView, &enumeratedOK);
+	if (!enumeratedOK) {
+		return lastKnownIDs ?: @[];
+	}
+
 	NSMutableArray<NSString *> *result = [NSMutableArray array];
-	for (id icon in DSDockIcons(dockView)) {
+	for (id icon in icons) {
 		NSString *bundleIdentifier = nil;
 		SEL selectors[] = {
 		    @selector(applicationBundleID),
@@ -348,6 +419,10 @@ static NSArray<NSString *> *DSSystemDockBundleIDs(SBDockView *dockView) {
 		if (bundleIdentifier.length > 0 && ![result containsObject:bundleIdentifier]) {
 			[result addObject:bundleIdentifier];
 		}
+	}
+
+	if (result.count > 0) {
+		lastKnownIDs = [result copy];
 	}
 	return result;
 }
@@ -637,15 +712,21 @@ static UIView *DSFindSubviewOfClass(UIView *root, Class targetClass) {
 	}
 
 	nativeList.hidden = YES;
+	BOOL wasHidden = self.hidden;
 	self.hidden = NO;
 	if (self.superview && self.superview.subviews.lastObject != self) {
 		[self.superview bringSubviewToFront:self];
+	}
+	if (wasHidden) {
+		// Выход из режима редактирования: даём доку доехать и
+		// раскладываем иконки по окончательному кадру.
+		DSScheduleDockRefresh(0.15);
 	}
 
 	BOOL includeSystem = DSPrefBool(prefs, DSPrefKeyIncludeSystemDock, YES);
 	BOOL showLabels = DSPrefBool(prefs, DSPrefKeyShowLabels, NO);
 	NSInteger perScreen = DSPrefInteger(prefs, DSPrefKeyIconsPerScreen, 4);
-	perScreen = MAX(2, MIN(8, perScreen));
+	perScreen = MAX(1, MIN(5000, perScreen));
 	CGFloat iconSize = DSPrefFloat(prefs, DSPrefKeyIconSize, 60.0);
 	iconSize = MAX(28.0, MIN(110.0, iconSize));
 	BOOL edgeFade = DSPrefBool(prefs, DSPrefKeyEdgeFade, YES);
@@ -658,10 +739,10 @@ static UIView *DSFindSubviewOfClass(UIView *root, Class targetClass) {
 		}
 	}
 	for (id bundleIdentifier in DSPrefArray(prefs, DSPrefKeyExtraApps)) {
-		if ([bundleIdentifier isKindOfClass:[NSString class]] &&
-		    DSApplicationExists((NSString *)bundleIdentifier)) {
-			DSAddUniqueBundleID(identifiers, bundleIdentifier);
-		}
+		// Наличие приложения здесь не проверяем: список мог временно
+		// «пропасть» во время переходов SpringBoard, и тогда док
+		// пересобирался бы на каждый layout.
+		DSAddUniqueBundleID(identifiers, bundleIdentifier);
 	}
 
 	// Если список почему-то пуст (например, не удалось прочитать системный
@@ -724,6 +805,17 @@ static UIView *DSFindSubviewOfClass(UIView *root, Class targetClass) {
 }
 
 - (void)iconTapped:(DSDockIconView *)sender {
+	// Немедленный отклик: без него кажется, что тап «не сработал», пока
+	// SpringBoard запускает приложение.
+	[UIView animateWithDuration:0.08
+	                 animations:^{
+		                 sender.transform = CGAffineTransformMakeScale(0.88f, 0.88f);
+	                 }
+	                 completion:^(BOOL finished) {
+		                 [UIView animateWithDuration:0.14 animations:^{
+			                 sender.transform = CGAffineTransformIdentity;
+		                 }];
+	                 }];
 	DSLaunchBundleID(sender.bundleIdentifier);
 }
 
@@ -758,14 +850,17 @@ static UIView *DSFindSubviewOfClass(UIView *root, Class targetClass) {
 		return;
 	}
 
-	NSInteger perScreen = MAX(2, MIN(8, self.iconsPerScreen));
-	CGFloat step = width / (CGFloat)perScreen;
-	CGFloat side = MIN(self.iconSize, step - 8.0);
+	NSInteger perScreen = MAX(1, MIN(5000, self.iconsPerScreen));
+	CGFloat baseStep = width / (CGFloat)perScreen;
+	CGFloat side = MIN(self.iconSize, baseStep - 8.0);
 	side = MAX(20.0, side);
 	if (self.showsLabels) {
 		side = MIN(side, height - 17.0);
 		side = MAX(18.0, side);
 	}
+	// Шаг не может быть меньше самой иконки, иначе при больших значениях
+	// «иконок на экране» они наезжают друг на друга и выглядят криво.
+	CGFloat step = MAX(baseStep, side);
 
 	NSUInteger count = self.iconViews.count;
 	CGFloat contentWidth = MAX(width, (CGFloat)count * step);
@@ -868,6 +963,22 @@ static void DSRefreshAllDocks(BOOL force) {
 	}
 }
 
+// После выхода из приложения, смены ориентации и т.п. док ещё какое-то
+// время «доезжает» анимацией, и кадр нативного списка бывает промежуточным.
+// Повторяем раскладку с небольшой задержкой, чтобы иконки встали ровно.
+static void DSScheduleDockRefresh(NSTimeInterval delay) {
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
+	               dispatch_get_main_queue(), ^{
+		               DSRefreshAllDocks(NO);
+	               });
+}
+
+static void DSHandleForegroundTransition(void) {
+	DSRefreshAllDocks(NO);
+	DSScheduleDockRefresh(0.12);
+	DSScheduleDockRefresh(0.5);
+}
+
 static void DSHandlePrefsChanged(CFNotificationCenterRef center, void *observer, CFStringRef name,
                                  const void *object, CFDictionaryRef userInfo) {
 	dispatch_async(dispatch_get_main_queue(), ^{
@@ -885,6 +996,10 @@ static void DSHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 	if (self.window) {
 		DSInstallOverlayIfNeeded(self);
 		DSReloadOverlay(self, NO);
+		// Док после возврата на домашний экран ещё двигается анимацией —
+		// повторяем раскладку, когда всё успокоится.
+		DSScheduleDockRefresh(0.1);
+		DSScheduleDockRefresh(0.4);
 	}
 }
 
@@ -928,4 +1043,14 @@ static void DSHandlePrefsChanged(CFNotificationCenterRef center, void *observer,
 	                                (__bridge CFStringRef)DSReloadNotificationName,
 	                                NULL,
 	                                CFNotificationSuspensionBehaviorDeliverImmediately);
+
+	// Возврат из приложения: док успевает переехать анимацией, поэтому
+	// после активации раскладываем ещё раз с задержкой.
+	[[NSNotificationCenter defaultCenter]
+	    addObserverForName:UIApplicationDidBecomeActiveNotification
+	                object:nil
+	                 queue:[NSOperationQueue mainQueue]
+	            usingBlock:^(NSNotification *note) {
+		            DSHandleForegroundTransition();
+	            }];
 }

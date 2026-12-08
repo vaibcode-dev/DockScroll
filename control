@@ -1,6 +1,6 @@
 Package: com.angelss.dockscroll
 Name: DockScroll
-Version: 1.0.0
+Version: 1.0.1
 Architecture: iphoneos-arm64
 Description: Прокручиваемый док для iPhone 7 / iOS 15 (rootless)
  В доке остаются четыре системных приложения, а при прокрутке
